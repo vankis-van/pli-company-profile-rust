@@ -1,6 +1,5 @@
 import 'leaflet/dist/leaflet.css';
-import type { Map as LeafletMap } from 'leaflet';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { prefersReducedMotion } from './motion';
 
@@ -23,6 +22,9 @@ type LocationKey = keyof typeof locations;
 
 type Pin = { title: string; content: string | null };
 
+const directionsUrl = ([lat, lng]: [number, number]) =>
+    `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+
 /** Pins keep their fixed coordinates; editors only rename them, in page order (plant first). */
 export default function LocationMap({ pins }: { pins: Pin[] }) {
     const labels = (key: LocationKey, index: number) => ({
@@ -30,40 +32,38 @@ export default function LocationMap({ pins }: { pins: Pin[] }) {
         area: pins[index]?.content ?? locations[key].area,
     });
     const container = useRef<HTMLDivElement>(null);
-    const map = useRef<LeafletMap | null>(null);
-    const [active, setActive] = useState<LocationKey>('plant');
 
     useEffect(() => {
         let disposed = false;
-        let observer: IntersectionObserver | undefined;
+        let remove = () => {};
 
         // Leaflet touches `window` on import, so load it only in the browser.
         void import('leaflet').then((L) => {
             if (disposed || !container.current) return;
             const reduce = prefersReducedMotion();
-            const bounds = L.latLngBounds([-6.3, 105.9], [-5.8, 106.9]);
-            const instance = (map.current = L.map(container.current, {
-                center: [-6.02, 106.42],
-                zoom: 11,
-                minZoom: 10,
+            const instance = L.map(container.current, {
+                minZoom: 8,
                 maxZoom: 15,
-                maxBounds: bounds,
+                maxBounds: L.latLngBounds([-6.8, 105.4], [-5.3, 107.4]),
                 maxBoundsViscosity: 1,
                 scrollWheelZoom: false,
                 zoomControl: false,
                 zoomAnimation: !reduce,
                 fadeAnimation: !reduce,
-            }));
+            });
             L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '&copy; OpenStreetMap contributors',
             }).addTo(instance);
             instance.attributionControl.setPrefix('');
             L.control.zoom({ position: 'topright' }).addTo(instance);
 
-            (Object.keys(locations) as LocationKey[]).forEach((key, index) => {
+            const keys = Object.keys(locations) as LocationKey[];
+            keys.forEach((key, index) => {
                 const loc = { ...locations[key], ...labels(key, index) };
+                const openDirections = () => window.open(directionsUrl(loc.latLng), '_blank', 'noopener');
                 const tip = document.createElement('span');
                 tip.textContent = loc.name;
+                tip.addEventListener('click', openDirections);
                 L.marker(loc.latLng, {
                     icon: L.divIcon({
                         className: '',
@@ -72,47 +72,39 @@ export default function LocationMap({ pins }: { pins: Pin[] }) {
                         iconAnchor: [9, 9],
                     }),
                     keyboard: false,
-                    title: loc.name,
+                    title: `Directions to ${loc.name}`,
                 })
+                    .on('click', openDirections)
                     .addTo(instance)
                     .bindTooltip(tip, {
                         permanent: true,
+                        interactive: true,
                         direction: 'top',
                         offset: [0, -14],
                         className: 'pin-tip',
                     });
             });
 
-            observer = new IntersectionObserver(
-                ([entry]) => {
-                    if (!entry.isIntersecting) return;
-                    observer?.disconnect();
-                    instance.invalidateSize();
-                    setTimeout(() => {
-                        if (reduce) instance.setView(locations.plant.latLng, 12);
-                        else instance.flyTo(locations.plant.latLng, 12, { duration: 1.8 });
-                    }, 500);
-                },
-                { threshold: 0.5 },
-            );
-            observer.observe(container.current);
+            // Frame both sites at once instead of flying between them; the fly animation stuttered while scrolling.
+            const both = L.latLngBounds(keys.map((key) => locations[key].latLng));
+            const fit = () => instance.fitBounds(both, { padding: [60, 60], animate: false });
+            fit();
+            const resize = new ResizeObserver(() => {
+                instance.invalidateSize({ animate: false });
+                fit();
+            });
+            resize.observe(container.current);
+            remove = () => {
+                resize.disconnect();
+                instance.remove();
+            };
         });
 
         return () => {
             disposed = true;
-            observer?.disconnect();
-            map.current?.remove();
-            map.current = null;
+            remove();
         };
     }, []);
-
-    const focus = (key: LocationKey) => {
-        setActive(key);
-        const instance = map.current;
-        if (!instance) return;
-        if (prefersReducedMotion()) instance.setView(locations[key].latLng, 13);
-        else instance.flyTo(locations[key].latLng, 13, { duration: 1.4 });
-    };
 
     return (
         <div className="relative isolate flex flex-col gap-2">
@@ -121,12 +113,12 @@ export default function LocationMap({ pins }: { pins: Pin[] }) {
             </div>
             <div className="z-[500] flex flex-col gap-2 sm:absolute sm:bottom-4 sm:left-4 sm:max-w-[calc(100%-32px)] sm:flex-row sm:flex-wrap">
                 {(Object.keys(locations) as LocationKey[]).map((key, index) => (
-                    <button
+                    <a
                         key={key}
-                        type="button"
+                        href={directionsUrl(locations[key].latLng)}
+                        target="_blank"
+                        rel="noreferrer"
                         className="loc-btn"
-                        aria-pressed={active === key}
-                        onClick={() => focus(key)}
                     >
                         <span
                             className="flex size-10 flex-none items-center justify-center rounded-xl text-white"
@@ -137,8 +129,9 @@ export default function LocationMap({ pins }: { pins: Pin[] }) {
                         <span className="flex flex-col gap-0.5">
                             <span className="text-[15px] font-semibold">{labels(key, index).name}</span>
                             <span className="text-[13px] text-slate">{labels(key, index).area}</span>
+                            <span className="text-[13px] font-semibold text-orange">Get directions ↗</span>
                         </span>
-                    </button>
+                    </a>
                 ))}
             </div>
         </div>

@@ -109,9 +109,8 @@ export default function Home({ sections }: { sections: Section[] }) {
 function Intro() {
     const intro = useRef<HTMLDivElement>(null);
     const mark = useRef<HTMLImageElement>(null);
-    const bar = useRef<HTMLSpanElement>(null);
 
-    // Once loading finishes, fly the intro logo into the nav bar's logo slot and fade the white screen away.
+    // Wipe the logo in from left to right, then fly it into the nav bar's logo slot and fade the white screen away.
     useEffect(() => {
         const navLogo = document.getElementById('navLogo');
         const screen = intro.current;
@@ -122,8 +121,13 @@ function Intro() {
         const flying = mark.current;
         gsap.set(navLogo, { opacity: 0 });
 
-        const tl = gsap.timeline({ delay: 1.8 });
-        tl.to(bar.current, { opacity: 0, duration: 0.3, ease: 'power1.out' })
+        const tl = gsap.timeline({ delay: 0.3 });
+        tl.fromTo(
+            flying,
+            { clipPath: 'inset(0 100% 0 0)', x: -16 },
+            { clipPath: 'inset(0 0% 0 0)', x: 0, duration: 1.2, ease: 'power2.inOut' },
+        )
+            .set(flying, { clipPath: 'none' }, '+=0.6')
             .add(() => {
                 const from = flying.getBoundingClientRect();
                 const to = navLogo.getBoundingClientRect();
@@ -148,12 +152,7 @@ function Intro() {
 
     return (
         <div ref={intro} className="intro" aria-hidden="true">
-            <div className="intro-in">
-                <img ref={mark} src={logo} alt="" className="block h-18 w-auto" />
-                <span ref={bar} className="intro-bar">
-                    <i />
-                </span>
-            </div>
+            <img ref={mark} src={logo} alt="" className="intro-logo block h-18 w-auto" />
         </div>
     );
 }
